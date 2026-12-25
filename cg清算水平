@@ -1,0 +1,77 @@
+coinglass清算水平
+
+export default indicator({
+  title: 'OI Offset',
+  shortTitle: 'OI Offset',
+  overlay: false,
+  channels: ['oi'],
+  inputs: {
+    highThre: input.float(0.4, { title: '高阈值', step: 0.1 }),
+    higherThre: input.float(0.6, { title: '更高阈值', step: 0.1 }),
+    lowThre: input.float(-0.4, { title: '低阈值', step: 0.1 }),
+    lowerThre: input.float(-0.6, { title: '更低阈值', step: 0.1 }),
+    highlightHigh: input.float(0.45, { title: '高亮阈值（红色）', step: 0.05 }),
+    highlightLow: input.float(-0.45, { title: '高亮阈值（绿色）', step: 0.05 }),
+  },
+  requests: () => ({
+    oi: request.coinglass('oi', { unit: 'coin' }),
+  }),
+  compute({ bar, data, inputs }) {
+    const oi = data.oi
+    const price = bar.close
+
+    // OI * Price
+    const o = series.mul(oi.open, price)
+    const h = series.mul(oi.high, price)
+    const l = series.mul(oi.low, price)
+    const c = series.mul(oi.close, price)
+
+    // 多周期 SMA 归一化
+    const op = series.sub(
+      series.add(
+        series.add(series.div(o, ta.sma(o, 20)), series.div(o, ta.sma(o, 60))),
+        series.div(series.div(o, ta.sma(o, 120)), 2)
+      ),
+      2.5
+    )
+    const hp = series.sub(
+      series.add(
+        series.add(series.div(h, ta.sma(h, 20)), series.div(h, ta.sma(h, 60))),
+        series.div(series.div(h, ta.sma(h, 120)), 2)
+      ),
+      2.5
+    )
+    const lp = series.sub(
+      series.add(
+        series.add(series.div(l, ta.sma(l, 20)), series.div(l, ta.sma(l, 60))),
+        series.div(series.div(l, ta.sma(l, 120)), 2)
+      ),
+      2.5
+    )
+    const cp = series.sub(
+      series.add(
+        series.add(series.div(c, ta.sma(c, 20)), series.div(c, ta.sma(c, 60))),
+        series.div(series.div(c, ta.sma(c, 120)), 2)
+      ),
+      2.5
+    )
+
+    // 高亮区域
+    const highZone = cp.map(v => v > inputs.highlightHigh ? v : NaN)
+    const lowZone = cp.map(v => v < inputs.highlightLow ? v : NaN)
+
+    // 主线
+    plot(cp, { title: 'OI Offset', color: color.teal, lineWidth: 2 })
+    plot(highZone, { title: '高于高亮阈值', color: color.red, lineWidth: 3 })
+    plot(lowZone, { title: '低于高亮阈值', color: color.green, lineWidth: 3 })
+
+    // 阈值线
+    hline(0, { color: color.gray })
+    hline(inputs.highThre, { color: color.red })
+    hline(inputs.lowThre, { color: color.green })
+    hline(inputs.higherThre, { color: color.red, lineWidth: 2 })
+    hline(inputs.lowerThre, { color: color.green, lineWidth: 2 })
+    hline(inputs.highlightHigh, { color: color.new(color.red, 40), lineStyle: 'dotted' })
+    hline(inputs.highlightLow, { color: color.new(color.green, 40), lineStyle: 'dotted' })
+  },
+})
