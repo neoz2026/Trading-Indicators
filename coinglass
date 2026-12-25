@@ -1,0 +1,149 @@
+//coingalss版本
+export default indicator({
+  title: '风险指标',
+  shortTitle: '风险指标',
+  overlay: false,
+  channels: [],
+  inputs: {
+    method: input.select(['Average', 'PC1'], { title: '风险计算方法' }),
+    showRaw: input.bool(false, { title: '显示原始指标' }),
+    offsetRaw: input.int(-100, { title: '原始指标偏移' }),
+    wWT: input.float(1.0, { title: 'WaveTrend 权重', min: 0, step: 0.1 }),
+    wRSI: input.float(1.0, { title: 'RSI 权重', min: 0, step: 0.1 }),
+    wStoch: input.float(1.0, { title: 'StochRSI 权重', min: 0, step: 0.1 }),
+    wWR: input.float(1.0, { title: 'Williams%R 权重', min: 0, step: 0.1 }),
+    wMom: input.float(1.0, { title: 'Momentum 权重', min: 0, step: 0.1 }),
+    wTSI: input.float(1.0, { title: 'TSI 权重', min: 0, step: 0.1 }),
+    wBB: input.float(1.0, { title: 'BB Ratio 权重', min: 0, step: 0.1 }),
+    wCMF: input.float(1.0, { title: 'CMF 权重', min: 0, step: 0.1 }),
+    wSTC: input.float(1.0, { title: 'STC 权重', min: 0, step: 0.1 }),
+    wDist: input.float(0.5, { title: '距离均线权重', min: 0, step: 0.1 }),
+  },
+  compute({ bar, inputs }) {
+    const src = bar.close
+    const high = bar.high
+    const low = bar.low
+    const volume = bar.volume
+    const hlc3 = bar.hlc3
+    const offset = inputs.offsetRaw
+
+    // ===== WaveTrend =====
+    const esa = ta.ema(hlc3, 9)
+    const absDiff = series.abs(series.sub(hlc3, esa))
+    const d = ta.ema(absDiff, 9)
+    const ci = series.div(series.sub(hlc3, esa), series.mul(0.015, d))
+    const wt1 = series.add(series.mul(ta.ema(ci, 12), 0.5), 50)
+
+    // ===== RSI =====
+    const rsi = ta.rsi(src, 14)
+
+    // ===== Stochastic RSI =====
+    const stochRsi = ta.stoch(rsi, rsi, rsi, 14)
+    const k = ta.sma(stochRsi, 4)
+    const dStoch = ta.sma(k, 4)
+    const stochAvg = series.div(series.add(k, dStoch), 2)
+
+    // ===== Williams %R =====
+    const highest = ta.highest(high, 21)
+    const lowest = ta.lowest(low, 21)
+    const wr = series.mul(series.div(series.sub(src, lowest), series.sub(highest, lowest)), 100)
+
+    // ===== Momentum % =====
+    const prevSrc = series.shift(src, 10)
+    const momRaw = series.mul(series.div(series.sub(src, prevSrc), prevSrc), 100)
+    const mom = series.add(momRaw, 50)
+
+    // ===== TSI =====
+    const change = series.sub(src, series.shift(src, 1))
+    const dsTSI = ta.ema(ta.ema(change, 25), 13)
+    const dsAbs = ta.ema(ta.ema(series.abs(change), 25), 13)
+    const tsiRaw = series.mul(series.div(dsTSI, dsAbs), 80)
+    const tsi = series.add(tsiRaw, 50)
+
+    // ===== BB Ratio =====
+    const bb = ta.bb(src, 20, 3)
+    const bbRatio = series.mul(series.div(series.sub(src, bb.lower), series.sub(bb.upper, bb.lower)), 100)
+
+    // ===== CMF =====
+    const mfm = series.div(series.sub(series.sub(src, low), series.sub(high, src)), series.sub(high, low))
+    const mfv = series.mul(mfm, volume)
+    const cmf = series.mul(series.div(ta.sma(mfv, 21), ta.sma(volume, 21)), 150)
+    const cmfAdj = series.add(cmf, 50)
+
+    // ===== STC =====
+    const macdFast = ta.ema(src, 23)
+    const macdSlow = ta.ema(src, 50)
+    const macdLine = series.sub(macdFast, macdSlow)
+    const stochMacd = ta.stoch(macdLine, macdLine, macdLine, 10)
+    const stc = ta.ema(stochMacd, 3)
+
+    // ===== 距离均线 =====
+    const sma7 = ta.sma(src, 7)
+    const distShort = series.add(series.mul(series.div(series.sub(src, sma7), sma7), 300), 50)
+    const sma50 = ta.sma(src, 50)
+    const distLong = series.add(series.mul(series.div(series.sub(src, sma50), sma50), 100), 50)
+    const distAvg = series.div(series.add(distShort, distLong), 2)
+
+    // ===== 加权汇总 =====
+    const parts = [
+      series.mul(wt1, inputs.wWT),
+      series.mul(rsi, inputs.wRSI),
+      series.mul(stochAvg, inputs.wStoch),
+      series.mul(wr, inputs.wWR),
+      series.mul(mom, inputs.wMom),
+      series.mul(tsi, inputs.wTSI),
+      series.mul(bbRatio, inputs.wBB),
+      series.mul(cmfAdj, inputs.wCMF),
+      series.mul(stc, inputs.wSTC),
+      series.mul(distAvg, inputs.wDist),
+    ]
+
+    let sum = parts[0]
+    for (let i = 1; i < parts.length; i++) {
+      sum = series.add(sum, parts[i])
+    }
+
+    const totalW = inputs.wWT + inputs.wRSI + inputs.wStoch + inputs.wWR +
+                   inputs.wMom + inputs.wTSI + inputs.wBB +
+                   inputs.wCMF + inputs.wSTC + inputs.wDist
+
+    const avg = series.div(sum, totalW || 1)  // 防止除零
+
+    // ===== PC1 =====
+    const pc1 = series.add(
+      series.add(series.mul(wt1, 0.2806 * inputs.wWT), series.mul(rsi, 0.2716 * inputs.wRSI)),
+      series.add(series.mul(wr, 0.2688 * inputs.wWR), series.mul(bbRatio, 0.2716 * inputs.wBB))
+    )
+    const risk = inputs.method === 'PC1' ? series.div(pc1, totalW || 1) : avg
+
+    // ===== 高低区域高亮 =====
+    const highZone = risk.map(v => v > 80 ? v : NaN)
+    const lowZone = risk.map(v => v < 20 ? v : NaN)
+
+    // ===== 绘图 =====
+    plot(risk, { title: '风险', color: color.teal, lineWidth: 2 })
+    plot(highZone, { title: '风险 >80', color: color.red, lineWidth: 3 })
+    plot(lowZone, { title: '风险 <20', color: color.green, lineWidth: 3 })
+
+    // 水平线
+    hline(0, { color: color.gray })
+    hline(20, { color: color.new(color.green, 40), lineStyle: 'dotted' })
+    hline(50, { color: color.gray, lineStyle: 'dashed' })
+    hline(80, { color: color.new(color.red, 40), lineStyle: 'dotted' })
+    hline(100, { color: color.gray })
+
+    // 原始指标
+    if (inputs.showRaw) {
+      plot(series.add(wt1, offset), { title: 'WaveTrend', color: color.blue })
+      plot(series.add(rsi, offset), { title: 'RSI', color: color.orange })
+      plot(series.add(stochAvg, offset), { title: 'StochRSI', color: color.yellow })
+      plot(series.add(wr, offset), { title: 'Williams%R', color: color.purple })
+      plot(series.add(mom, offset), { title: 'Momentum', color: color.green })
+      plot(series.add(tsi, offset), { title: 'TSI', color: color.aqua })
+      plot(series.add(bbRatio, offset), { title: 'BB Ratio', color: color.lime })
+      plot(series.add(cmfAdj, offset), { title: 'CMF', color: color.fuchsia })
+      plot(series.add(stc, offset), { title: 'STC', color: color.red })
+      plot(series.add(distAvg, offset), { title: '距离均线', color: color.white })
+    }
+  },
+})
